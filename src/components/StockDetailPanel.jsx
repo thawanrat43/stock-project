@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  ArrowRightLeft,
   CheckCircle2,
   MapPin,
   Minus,
@@ -24,17 +23,13 @@ const OPERATION_MODES = [
 export default function StockDetailPanel({
   item,
   itemLogs,
-  locations = [],
   onApplyAdjustment,
   onVerifyItem,
-  onTransferBin,
   inDrawer = false,
 }) {
   const [mode, setMode] = useState('audit');
   const [inputValue, setInputValue] = useState(item ? String(item.quantity) : '0');
   const [note, setNote] = useState('');
-  const [isTransferOpen, setIsTransferOpen] = useState(false);
-  const [targetLocationId, setTargetLocationId] = useState('');
 
   useEffect(() => {
     if (!item) return;
@@ -43,8 +38,6 @@ export default function StockDetailPanel({
     } else {
       setInputValue('10');
     }
-    setTargetLocationId('');
-    setIsTransferOpen(false);
     setNote('');
   }, [item?.id]);
 
@@ -119,22 +112,6 @@ export default function StockDetailPanel({
     });
     setNote('');
   };
-
-const handleTransferSubmit = async (e) => {
-  e.preventDefault();
-
-  if (!targetLocationId) return;
-
-  const success = await onTransferBin(
-    item.id,
-    Number(targetLocationId)
-  );
-
-  if (success) {
-    setIsTransferOpen(false);
-    setTargetLocationId('');
-  }
-};
 
   const primaryTitle = item.nameTh || item.name;
   const secondaryTitle = item.nameTh ? item.name : '';
@@ -326,7 +303,7 @@ const handleTransferSubmit = async (e) => {
             <span>ยืนยันการปรับยอดสต็อก</span>
           </button>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2">
             <button
               type="button"
               onClick={() => onVerifyItem(item.id)}
@@ -336,74 +313,10 @@ const handleTransferSubmit = async (e) => {
               <span>ยืนยันยอดตรง</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setIsTransferOpen((prev) => !prev)}
-              className="min-h-[44px] rounded border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[#0F172A] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <ArrowRightLeft className="w-4 h-4 text-[#1E40AF]" aria-hidden="true" />
-              <span>ย้ายตำแหน่ง Bin</span>
-            </button>
+
           </div>
         </div>
       </form>
-
-      {/* Inline Bin Transfer Controls */}
-      {isTransferOpen && (
-        <form
-          onSubmit={handleTransferSubmit}
-          className="p-3 bg-[#F8FAFC] border border-[#CBD5E1] rounded-md space-y-2.5"
-        >
-          <div className="text-[12px] font-semibold text-[#0F172A]">
-            ย้ายสินค้าไปยังตำแหน่งจัดเก็บใหม่
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-[12px] text-[#64748B] mb-1">
-                เลือกตำแหน่งจัดเก็บปลายทาง
-              </label>
-
-              <select
-                value={targetLocationId}
-                onChange={(e) => setTargetLocationId(e.target.value)}
-                required
-                className="apex-input w-full h-[42px] px-3 text-[13px] text-[#0F172A]"
-              >
-                <option value="">-- เลือก Zone และ Bin --</option>
-
-                {locations
-                  .filter((location) =>
-                    !item.locations?.some(
-                      (current) =>
-                        Number(current.locationId) === Number(location.id) &&
-                        Number(current.quantity) > 0
-                    )
-                  )
-                  .map((location) => (
-                    <option key={location.id} value={location.id}>
-                      {location.zone} · {location.bin}
-                    </option>
-                  ))}
-              </select>
-            </div>
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setIsTransferOpen(false)}
-              className="min-h-[36px] px-3 rounded border border-[#CBD5E1] bg-white text-[12px] font-medium text-[#444653]"
-            >
-              ยกเลิก
-            </button>
-            <button
-              type="submit"
-              className="min-h-[36px] px-3 rounded bg-[#1E40AF] text-white text-[12px] font-medium"
-            >
-              บันทึกการย้าย
-            </button>
-          </div>
-        </form>
-      )}
 
       {/* Border-Separated Item Audit Trail */}
       <div className="pt-2 border-t border-[#E2E8F0]">

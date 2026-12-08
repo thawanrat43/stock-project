@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Download, Search } from 'lucide-react';
+import { Download, FileSpreadsheet, Search } from 'lucide-react';
+import { exportOutboundExcel } from '../utils/exportOutboundExcel.js';
 import {
   ACTION_LABELS_TH,
   exportAuditCsv,
@@ -19,6 +20,21 @@ const ACTION_FILTERS = [
 export default function AuditLogView({ logs }) {
   const [actionFilter, setActionFilter] = useState('All');
   const [search, setSearch] = useState('');
+  const [exportType, setExportType] = useState('all');
+  const [exporting, setExporting] = useState(false);
+
+  // เลือกช่วงเวลาส่งออก
+  const [exportPeriod, setExportPeriod] = useState('month');
+
+  // เดือนปัจจุบัน รูปแบบ YYYY-MM
+  const [exportMonth, setExportMonth] = useState(
+    new Date().toISOString().slice(0, 7)
+  );
+
+  // ปีปัจจุบัน ค.ศ.
+  const [exportYear, setExportYear] = useState(
+    String(new Date().getFullYear())
+  );
 
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -37,6 +53,29 @@ export default function AuditLogView({ logs }) {
     });
   }, [logs, actionFilter, search]);
 
+  const handleExportOutbound = async () => {
+    try {
+      setExporting(true);
+
+      await exportOutboundExcel(exportType, {
+        period: exportPeriod,
+        month: exportMonth,
+        year: exportYear,
+        search: search,
+      });
+
+    } catch (error) {
+      console.error('Export Excel Error:', error);
+
+      window.alert(
+        error.message || 'ไม่สามารถส่งออก Excel ได้'
+      );
+
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -49,14 +88,70 @@ export default function AuditLogView({ logs }) {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => exportAuditCsv(filteredLogs)}
-          className="min-h-[44px] px-4 rounded border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[#0F172A] text-[13px] font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
-        >
-          <Download className="w-4 h-4 text-[#1E40AF]" aria-hidden="true" />
-          <span>ส่งออก CSV</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => exportAuditCsv(filteredLogs)}
+            className="min-h-[42px] px-3 rounded border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[#0F172A] text-[12px] font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <Download className="w-4 h-4 text-[#1E40AF]" aria-hidden="true" />
+            <span>ส่งออก CSV</span>
+          </button>
+
+          <select
+            value={exportPeriod}
+            onChange={(e) => setExportPeriod(e.target.value)}
+            className="apex-input min-h-[42px] px-3 text-[12px]"
+            aria-label="เลือกช่วงเวลาส่งออก"
+          >
+            <option value="month">รายเดือน</option>
+            <option value="year">ทั้งปี</option>
+            <option value="all">ข้อมูลทั้งหมด</option>
+          </select>
+
+          {exportPeriod === 'month' && (
+            <input
+              type="month"
+              value={exportMonth}
+              onChange={(e) => setExportMonth(e.target.value)}
+              className="apex-input min-h-[42px] px-3 text-[12px]"
+              aria-label="เลือกเดือน"
+            />
+          )}
+
+          {exportPeriod === 'year' && (
+            <input
+              type="number"
+              min="2000"
+              max="2100"
+              value={exportYear}
+              onChange={(e) => setExportYear(e.target.value)}
+              className="apex-input min-h-[42px] px-3 text-[12px]"
+              aria-label="เลือกปี ค.ศ."
+            />
+          )}
+
+          <select
+            value={exportType}
+            onChange={(e) => setExportType(e.target.value)}
+            className="apex-input min-h-[42px] px-3 text-[12px] text-[#0F172A]"
+            aria-label="เลือกรูปแบบ Excel"
+          >
+            <option value="summary">สรุปการนำออก</option>
+            <option value="all">รายการนำออกทั้งหมด</option>
+            <option value="withdrawal">ใบเบิกพัสดุ</option>
+            <option value="ledger">บัญชีวัสดุ (สตก.4-6)</option>
+          </select>
+          <button
+            type="button"
+            onClick={handleExportOutbound}
+            disabled={exporting}
+            className="min-h-[42px] px-3 rounded bg-[#1E40AF] hover:bg-[#1E3A8A] disabled:opacity-60 text-white text-[12px] font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+            <span>{exporting ? 'กำลังสร้าง...' : 'ส่งออก Excel'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Toolbar */}

@@ -61,15 +61,15 @@ export default function LoginPage({ onLogin }) {
       <aside className="lg:col-span-5 bg-[#00288E] text-white p-6 sm:p-10 lg:p-12 flex flex-col justify-between">
         <div>
           <div className="text-[20px] font-bold tracking-[-0.02em] text-white">
-            Apex Stock Engine
+            MEAMS
           </div>
 
           <div className="mt-10 lg:mt-16 max-w-md space-y-4">
             <h1 className="text-[26px] lg:text-[32px] leading-[1.25] font-bold tracking-[-0.015em] text-white [text-wrap:balance]">
-              ระบบบริหารจัดการสต็อกและคลังสินค้าองค์กร
+              ระบบบริหารจัดการวัสดุอุปกรณ์เครื่องจักรส่วนปฏิบัติการแขวงทางหลวงชนบทสงขลา
             </h1>
             <p className="text-[15px] leading-[24px] text-[#DCE9FF]">
-              ตรวจสอบยอดคงเหลือ จัดการตำแหน่งจัดเก็บ และบันทึกประวัติการตรวจนับสินค้าได้อย่างแม่นยำทั้งบนมือถือหน้างานและเดสก์ท็อป
+              ตรวจสอบยอดคงเหลือ จัดการตำแหน่งจัดเก็บ และบันทึกประวัติการตรวจนับสินค้าได้อย่างแม่นยำ
             </p>
           </div>
         </div>
@@ -82,7 +82,7 @@ export default function LoginPage({ onLogin }) {
             </div>
             <div className="py-3 flex items-center justify-between gap-4">
               <dt className="text-[#A8B8FF]">การติดตามยอด</dt>
-              <dd className="font-medium text-white">รับเข้า · ปรับยอด · ย้าย Bin</dd>
+              <dd className="font-medium text-white">รับเข้า · ปรับยอด</dd>
             </div>
             <div className="py-3 flex items-center justify-between gap-4">
               <dt className="text-[#A8B8FF]">การยืนยันความปลอดภัย</dt>
@@ -281,7 +281,7 @@ export default function LoginPage({ onLogin }) {
           </div>
 
           <p className="text-center text-[12px] text-[#64748B]">
-            Apex Stock Engine · ระบบจัดการคลังสินค้าภายในองค์กร
+            MEAMS ระบบบริหารจัดการวัสดุอุปกรณ์เครื่องจักรส่วนปฏิบัติการแขวงทางหลวงชนบทสงขลา
           </p>
         </div>
       </main>

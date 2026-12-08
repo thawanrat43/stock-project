@@ -28,7 +28,7 @@ import {
 } from './data/initialInventory.js';
 import { INITIAL_USERS } from './data/initialUsers.js';
 import { formatNumber, getStockStatus } from './utils/stockHelpers.js';
-
+import InboundHistoryView from './components/InboundHistoryView.jsx';
 const STORAGE_KEY = 'apex-stock-engine-th-v1';
 const AUTH_STORAGE_KEY = 'apex-stock-auth-th-v1';
 
@@ -36,6 +36,12 @@ const NAV_ITEMS = [
   { id: 'reports', label: 'รายงานภาพรวม', mobileLabel: 'ภาพรวม', Icon: BarChart3 },
   { id: 'inventory', label: 'คลังสินค้า', mobileLabel: 'คลังสินค้า', Icon: Layers },
   { id: 'inbound', label: 'รับสินค้าเข้า', mobileLabel: 'รับเข้า', Icon: Truck },
+  {
+    id: 'inbound-history',
+    label: 'ประวัติรับสินค้า',
+    mobileLabel: 'ประวัติรับ',
+    Icon: ClipboardList,
+  },
   { id: 'audit', label: 'ประวัติตรวจสอบ', mobileLabel: 'ประวัติ', Icon: ClipboardList },
   { id: 'users', label: 'จัดการผู้ใช้', mobileLabel: 'ผู้ใช้', Icon: Users },
 ];
@@ -161,7 +167,20 @@ export default function App() {
           'http://localhost:4000/api/products'
         );
 
-        const result = await response.json();
+        const responseText = await response.text();
+
+        console.log('API Status:', response.status);
+        console.log('API Response:', responseText);
+
+        let result;
+
+        try {
+          result = JSON.parse(responseText);
+        } catch {
+          throw new Error(
+            `API ไม่ได้ส่ง JSON กลับมา (HTTP ${response.status}) กรุณาตรวจสอบ URL และ Backend`
+          );
+}
 
         if (!response.ok || !result.success) {
           throw new Error(
@@ -397,160 +416,245 @@ export default function App() {
   };
 
   
-const handleTransferBin = async (skuId, destinationLocationId) => {
-  const target = skus.find(
-    (item) => Number(item.id) === Number(skuId)
-  );
-
-  if (!target) {
-    showToast('ไม่พบข้อมูลสินค้า', 'warning');
-    return false;
-  }
-
-  // เลือกเฉพาะตำแหน่งที่มียอดมากกว่า 0
-  const activeLocations = (target.locations || []).filter(
-    (location) => Number(location.quantity) > 0
-  );
-
-  // เวอร์ชันนี้รองรับการย้ายจาก Bin ต้นทางเดียว
-  if (activeLocations.length !== 1) {
-    showToast(
-      'สินค้านี้มีหลายตำแหน่งหรือไม่มียอด กรุณาตรวจสอบข้อมูลก่อนย้าย',
-      'warning'
-    );
-    return false;
-  }
-
-  const source = activeLocations[0];
-
-  const destination = locations.find(
-    (location) =>
-      Number(location.id) === Number(destinationLocationId)
-  );
-
-  if (!destination) {
-    showToast('ไม่พบตำแหน่งปลายทาง', 'warning');
-    return false;
-  }
-
-  try {
-    const response = await fetch(
-      'http://localhost:4000/api/stock/transfer',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          productId: target.id,
-          sourceLocationId: source.locationId,
-          destinationZone: destination.zone,
-          destinationBin: destination.bin,
-          quantity: Number(source.quantity),
-          note: `ย้ายจาก ${source.zone} · ${source.bin} ไปยัง ${destination.zone} · ${destination.bin}`,
-        }),
-      }
-    );
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(result.message || 'ย้ายสินค้าไม่สำเร็จ');
-    }
-
-    // โหลดสินค้าใหม่จาก PostgreSQL
-    const productsResponse = await fetch(
-      'http://localhost:4000/api/products'
-    );
-
-    const productsResult = await productsResponse.json();
-
-    if (!productsResponse.ok || !productsResult.success) {
-      throw new Error(
-        'ย้ายสำเร็จแล้ว แต่โหลดข้อมูลล่าสุดไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ'
-      );
-    }
-
-    setSkus(productsResult.data);
-
-    const updatedItem = productsResult.data.find(
+  const handleTransferBin = async (
+    skuId,
+    sourceLocationId,
+    destinationLocationId,
+    quantity,
+    note = ''
+  ) => {
+    const target = skus.find(
       (item) => Number(item.id) === Number(skuId)
     );
 
-    appendLog({
-      skuId: target.id,
-      sku: target.sku,
-      itemName: target.nameTh || target.name,
-      action: 'Transfer',
-      delta: 0,
-      resultingQty: Number(source.quantity),
-      unit: target.unit,
-      bin: destination.bin,
-      note: `ย้ายจาก ${source.bin} ไปยัง ${destination.zone} · ${destination.bin}`,
-    });
+    if (!target) {
+      showToast('ไม่พบข้อมูลสินค้า', 'warning');
+      return false;
+    }
 
-    showToast(
-      `ย้าย ${target.sku} ไปยัง ${destination.bin} สำเร็จ`
+    const source = (target.locations || []).find(
+      (location) =>
+        Number(location.locationId) === Number(sourceLocationId)
     );
 
-    return true;
-  } catch (error) {
-    console.error('Transfer stock error:', error);
-    showToast(error.message || 'เกิดข้อผิดพลาดในการย้ายสินค้า', 'warning');
-    return false;
-  }
-};
-
-
-  const handleReceiveLineItem = (poId, poNumber, skuId, qty) => {
-    const target = skus.find((item) => item.id === skuId);
-    if (!target || qty <= 0) return;
-
-    const nextQty = target.quantity + qty;
-    const nowIso = new Date().toISOString();
-
-    setSkus((prev) =>
-      prev.map((item) =>
-        item.id === skuId
-          ? {
-              ...item,
-              quantity: nextQty,
-              lastVerified: nowIso,
-              verifiedBy: 'ฝ่ายรับสินค้าเข้า',
-            }
-          : item
-      )
+    const destination = locations.find(
+      (location) =>
+        Number(location.id) === Number(destinationLocationId)
     );
 
-    setPurchaseOrders((prev) =>
-      prev.map((po) =>
-        po.id === poId
-          ? {
-              ...po,
-              items: po.items.map((line) =>
-                line.skuId === skuId
-                  ? { ...line, receivedQty: qty, received: true }
-                  : line
-              ),
-            }
-          : po
-      )
+    if (!source || !destination) {
+      showToast('ไม่พบตำแหน่งต้นทางหรือปลายทาง', 'warning');
+      return false;
+    }
+
+    if (
+      !Number.isInteger(quantity) ||
+      quantity <= 0 ||
+      quantity > Number(source.quantity)
+    ) {
+      showToast('จำนวนสินค้าที่ต้องการย้ายไม่ถูกต้อง', 'warning');
+      return false;
+    }
+
+    try {
+      const response = await fetch(
+        'http://localhost:4000/api/stock/transfer',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            productId: target.id,
+            sourceLocationId: Number(sourceLocationId),
+            destinationLocationId: Number(destinationLocationId),
+            quantity: Number(quantity),
+            note: note || `ย้ายจาก ${source.zone} · ${source.bin} ไปยัง ${destination.zone} · ${destination.bin}`,
+          }),
+
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || 'ย้ายสินค้าไม่สำเร็จ');
+      }
+
+      const productsResponse = await fetch(
+        'http://localhost:4000/api/products'
+      );
+
+      const productsResult = await productsResponse.json();
+
+      if (!productsResponse.ok || !productsResult.success) {
+        throw new Error(
+          'ย้ายสำเร็จแล้ว แต่โหลดข้อมูลล่าสุดไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ'
+        );
+      }
+
+      setSkus(productsResult.data);
+
+      showToast(
+        `ย้าย ${target.sku} จำนวน ${formatNumber(quantity)} ${target.unit} ไปยัง ${destination.bin} สำเร็จ`
+      );
+
+      return true;
+    } catch (error) {
+      console.error('Transfer stock error:', error);
+      showToast(error.message || 'เกิดข้อผิดพลาดในการย้ายสินค้า', 'warning');
+      return false;
+    }
+  };
+
+  
+
+
+  const handleReceiveLineItem = async (
+    poId,
+    poNumber,
+    skuId,
+    qty
+  ) => {
+
+    const po = purchaseOrders.find(
+      (item) => item.id === poId
     );
 
-    appendLog({
-      skuId: target.id,
-      sku: target.sku,
-      itemName: target.nameTh || target.name,
-      action: 'Inbound',
-      delta: qty,
-      resultingQty: nextQty,
-      unit: target.unit,
-      bin: target.bin,
-      operator: 'ฝ่ายรับสินค้าเข้า',
-      note: `รับสินค้าเข้าตามใบสั่งซื้อ ${poNumber}`,
-    });
+    const line = po?.items.find(
+      (item) => item.skuId === skuId
+    );
 
-    showToast(`รับเข้า +${formatNumber(qty)} ${target.unit} สำหรับ ${target.sku} แล้ว`);
+    if (!po || !line) {
+      showToast('ไม่พบรายการสินค้าในใบสั่งซื้อ', 'warning');
+      return false;
+    }
+
+    const amount = Number(qty);
+
+    const remaining =
+      Number(line.expectedQty) -
+      Number(line.receivedQty || 0);
+
+    if (
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      amount > remaining
+    ) {
+      showToast(
+        `จำนวนรับไม่ถูกต้อง รับได้อีก ${remaining} ${line.unit}`,
+        'warning'
+      );
+      return false;
+    }
+
+    try {
+
+      const response = await fetch(
+        'http://localhost:4000/api/stock/inbound',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            requestId: crypto.randomUUID(),
+            poId,
+            poNumber,
+            sku: line.sku,
+            targetBin: line.targetBin,
+            quantity: amount,
+            expectedQty: Number(line.expectedQty),
+            operator:
+              authUser?.operatorName || 'ฝ่ายรับสินค้าเข้า',
+          }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.message || 'รับสินค้าเข้าไม่สำเร็จ'
+        );
+      }
+
+      // โหลดข้อมูลสินค้าใหม่จาก PostgreSQL
+      const productsResponse = await fetch(
+        'http://localhost:4000/api/products'
+      );
+
+      const productsResult = await productsResponse.json();
+
+      if (!productsResponse.ok || !productsResult.success) {
+        throw new Error(
+          'บันทึกแล้ว แต่โหลดสต็อกล่าสุดไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ'
+        );
+      }
+
+      setSkus(productsResult.data);
+
+      const total = Number(result.data.receivedTotal);
+
+      // อัปเดตยอดรับสะสมในใบสั่งซื้อ
+      setPurchaseOrders((prev) =>
+        prev.map((currentPo) =>
+          currentPo.id !== poId
+            ? currentPo
+            : {
+                ...currentPo,
+                items: currentPo.items.map((currentLine) =>
+                  currentLine.skuId !== skuId
+                    ? currentLine
+                    : {
+                        ...currentLine,
+                        receivedQty: total,
+                        received:
+                          total >= Number(currentLine.expectedQty),
+                      }
+                ),
+              }
+        )
+      );
+
+      // บันทึกประวัติ
+      appendLog({
+        skuId: result.data.productId,
+        sku: result.data.sku,
+        itemName: result.data.itemName,
+        action: 'Inbound',
+        delta: result.data.receivedThisTime,
+        resultingQty: result.data.quantity,
+        unit: result.data.unit,
+        bin: result.data.bin,
+        timestamp: result.data.createdAt,
+        operator: result.data.operator,
+
+        note:
+          `รับสินค้าเข้าตามใบสั่งซื้อ ${poNumber} ` +
+          `(ครั้งนี้ ${formatNumber(amount)}; ` +
+          `สะสม ${formatNumber(total)}/${formatNumber(line.expectedQty)})`,
+      });
+
+      showToast(
+        total >= Number(line.expectedQty)
+          ? `รับ ${line.sku} ครบ ${formatNumber(total)} ${line.unit} แล้ว`
+          : `รับเข้าเพิ่ม ${formatNumber(amount)} ${line.unit} เหลืออีก ${formatNumber(result.data.remaining)} ${line.unit}`
+      );
+
+      return true;
+
+    } catch (error) {
+
+      console.error('Inbound stock error:', error);
+
+      showToast(
+        error.message || 'เกิดข้อผิดพลาดในการรับสินค้าเข้า',
+        'warning'
+      );
+
+      return false;
+    }
   };
 
   const handleCreateSku = (payload) => {
@@ -647,14 +751,71 @@ const handleTransferBin = async (skuId, destinationLocationId) => {
     showToast(`ยินดีต้อนรับ ${userPayload.operatorName}`);
   };
 
-  const handleLogout = () => {
+   const handleLogout = () => {
     setAuthUser(null);
     try {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ loggedOut: true }));
+      localStorage.setItem(
+        AUTH_STORAGE_KEY,
+        JSON.stringify({ loggedOut: true })
+      );
     } catch {
       // Ignore storage errors
     }
   };
+
+  // โหลดข้อมูลรับสินค้าสะสมจาก PostgreSQL
+  // useEffect(() => {
+  //   let cancelled = false;
+
+  //   const syncInboundSummary = async () => {
+  //     try {
+  //       const response = await fetch(
+  //         'http://localhost:4000/api/stock/inbound/summary'
+  //       );
+
+  //       const result = await response.json();
+
+  //       if (!response.ok || !result.success || cancelled) {
+  //         return;
+  //       }
+
+  //       setPurchaseOrders((current) =>
+  //         current.map((po) => ({
+  //           ...po,
+  //           items: po.items.map((line) => {
+  //             const row = result.data.find(
+  //               (item) =>
+  //                 item.poId === po.id &&
+  //                 item.sku === line.sku
+  //             );
+
+  //             const receivedQty = row
+  //               ? Number(row.receivedQty)
+  //               : 0;
+
+  //             return {
+  //               ...line,
+  //               receivedQty,
+  //               received:
+  //                 receivedQty >= Number(line.expectedQty),
+  //             };
+  //           }),
+  //         }))
+  //       );
+  //     } catch (error) {
+  //       console.error(
+  //         'Load inbound summary error:',
+  //         error
+  //       );
+  //     }
+  //   };
+
+  //   syncInboundSummary();
+
+  //   return () => {
+  //     cancelled = true;
+  //   };
+  // }, []);
 
   if (!authUser) {
     return <LoginPage onLogin={handleLogin} />;
@@ -663,7 +824,67 @@ const handleTransferBin = async (skuId, destinationLocationId) => {
   const pendingPoCount = purchaseOrders.filter((po) =>
     po.items.some((item) => !item.received)
   ).length;
+  useEffect(() => {
 
+    let cancelled = false;
+
+    const syncInboundSummary = async () => {
+
+      try {
+
+        const response = await fetch(
+          'http://localhost:4000/api/stock/inbound/summary'
+        );
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success || cancelled) {
+          return;
+        }
+
+        setPurchaseOrders((current) =>
+          current.map((po) => ({
+            ...po,
+
+            items: po.items.map((line) => {
+
+              const row = result.data.find(
+                (item) =>
+                  item.poNumber === po.poNumber &&
+                  item.sku === line.sku
+              );
+
+              const receivedQty = row
+                ? Number(row.receivedQty)
+                : 0;
+
+              return {
+                ...line,
+                receivedQty,
+                received:
+                  receivedQty >= Number(line.expectedQty),
+              };
+            }),
+          }))
+        );
+
+      } catch (error) {
+
+        console.error(
+          'Load inbound summary error:',
+          error
+        );
+
+      }
+    };
+
+    syncInboundSummary();
+
+    return () => {
+      cancelled = true;
+    };
+
+}, []);
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] pb-24 lg:pb-10">
       {/* Top Navigation Bar — 3-Zone Contract */}
@@ -678,7 +899,7 @@ const handleTransferBin = async (skuId, destinationLocationId) => {
             }}
             className="text-[18px] lg:text-[20px] font-bold tracking-[-0.02em] text-[#0B1C30] whitespace-nowrap shrink-0"
           >
-            Apex Stock Engine
+            MEAMS
           </a>
 
           {/* Zone 2: 4 concise single-line nav links (Desktop) */}
@@ -1036,7 +1257,9 @@ const handleTransferBin = async (skuId, destinationLocationId) => {
             onReceiveLineItem={handleReceiveLineItem}
           />
         )}
-
+        {activeTab === 'inbound-history' && (
+          <InboundHistoryView />
+        )}
         {activeTab === 'audit' && <AuditLogView logs={logs} />}
 
         {activeTab === 'users' && (
@@ -1055,7 +1278,7 @@ const handleTransferBin = async (skuId, destinationLocationId) => {
         aria-label="แถบนำทางมือถือ"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-[#CBD5E1] h-16 px-1"
       >
-        <div className="grid grid-cols-5 items-center h-full max-w-md mx-auto">
+        <div className="grid grid-cols-6 items-center h-full max-w-md mx-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.Icon;
             const active = activeTab === item.id;
@@ -1096,6 +1319,7 @@ const handleTransferBin = async (skuId, destinationLocationId) => {
         <StockDetailPanel
           item={selectedSku}
           itemLogs={selectedSkuLogs}
+          locations={locations}
           onApplyAdjustment={(payload) => {
             handleApplyAdjustment(payload);
             setMobileDetailOpen(false);
