@@ -6,6 +6,8 @@ import productsRouter from './routes/products.js';
 import stockRouter from './routes/stock.js';
 import locationsRouter from './routes/locations.js';
 import pool from './config/db.js';
+import authRouter from './routes/auth.js';
+
 const app = express();
 
 app.use(cors({
@@ -14,7 +16,9 @@ app.use(cors({
 
 app.use(express.json());
 
+
 // API Routes
+app.use('/api/auth', authRouter);
 app.use('/api/products', productsRouter);
 app.use('/api/stock', stockRouter);
 app.use('/api/locations', locationsRouter);

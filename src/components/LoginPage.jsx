@@ -18,33 +18,62 @@ const AUTH_MODES = [
 
 export default function LoginPage({ onLogin }) {
   const [authMode, setAuthMode] = useState('login');
-  const [email, setEmail] = useState('somchai@apex.co.th');
+  
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [email, setEmail] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    const cleanedEmail = email.trim();
-    if (!cleanedEmail) {
-      setError('กรุณากรอกอีเมลผู้ใช้งาน');
-      return;
-    }
-    if (!cleanedEmail.includes('@') || !cleanedEmail.includes('.')) {
-      setError('กรุณากรอกรูปแบบอีเมลให้ถูกต้อง');
-      return;
-    }
-    if (password.length < 4) {
-      setError('รหัสผ่านต้องมีอย่างน้อย 4 ตัวอักษร');
+
+    const identifier = email.trim();
+
+    if (!identifier) {
+      setError('กรุณากรอกอีเมลหรือชื่อผู้ใช้');
       return;
     }
 
-    setError('');
-    onLogin({
-      operatorName: cleanedEmail,
-      rememberMe,
-    });
+    if (!password) {
+      setError('กรุณากรอกรหัสผ่าน');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError('');
+
+      const response = await fetch('http://localhost:4000/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          identifier,
+          password,
+          rememberMe,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || 'เข้าสู่ระบบไม่สำเร็จ');
+      }
+
+      await onLogin({
+        token: result.token,
+        user: result.user,
+        operatorName: result.user.fullName || result.user.username,
+        rememberMe,
+      });
+    } catch (error) {
+      setError(error.message || 'ไม่สามารถเชื่อมต่อระบบได้');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleDemoAccess = () => {
@@ -159,14 +188,14 @@ export default function LoginPage({ onLogin }) {
                       />
                       <input
                         id="login-email"
-                        type="email"
-                        autoComplete="email"
+                        type="text"
+                        autoComplete="username"
                         value={email}
                         onChange={(e) => {
                           setEmail(e.target.value);
                           if (error) setError('');
                         }}
-                        placeholder="เช่น somchai@apex.co.th"
+                        placeholder="กรอกอีเมลหรือชื่อผู้ใช้"
                         className="apex-input w-full h-[46px] pl-9 pr-3 text-[14px] text-[#0F172A] placeholder:text-[#94A3B8]"
                       />
                     </div>
@@ -237,10 +266,11 @@ export default function LoginPage({ onLogin }) {
 
                   <button
                     type="submit"
-                    className="w-full min-h-[48px] rounded bg-[#1E40AF] hover:bg-[#1E3A8A] active:bg-[#00288E] text-white text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                    disabled={loading}
+                    className="w-full min-h-[48px] rounded bg-[#1E40AF] hover:bg-[#1E3A8A] disabled:opacity-60 text-white text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
                   >
-                    <span>เข้าสู่ระบบ</span>
-                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    <span>{loading ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบ'}</span>
+                    {!loading && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
                   </button>
                 </form>
 

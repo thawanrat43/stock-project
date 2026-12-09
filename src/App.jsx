@@ -69,10 +69,18 @@ function loadSavedState() {
 
 function loadSavedAuth() {
   try {
-    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(AUTH_STORAGE_KEY) ||
+      sessionStorage.getItem(AUTH_STORAGE_KEY);
+
     if (!raw) return null;
+
     const parsed = JSON.parse(raw);
-    if (parsed?.loggedOut) return null;
+
+    if (parsed?.loggedOut || !parsed?.token || !parsed?.user) {
+      return null;
+    }
+
     return parsed;
   } catch {
     return null;
@@ -737,30 +745,42 @@ export default function App() {
     showToast('รีเซ็ตข้อมูลคลังสินค้ากลับสู่ค่าเริ่มต้นแล้ว');
   };
 
-  const handleLogin = (userPayload) => {
-    setAuthUser(userPayload);
+  const handleLogin = async (userPayload) => {
+    const authData = {
+      token: userPayload.token,
+      user: userPayload.user,
+      operatorName: userPayload.operatorName,
+      rememberMe: userPayload.rememberMe,
+    };
+
+    setAuthUser(authData);
+
     try {
       if (userPayload.rememberMe) {
-        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(userPayload));
+        localStorage.setItem(
+          AUTH_STORAGE_KEY,
+          JSON.stringify(authData)
+        );
+        sessionStorage.removeItem(AUTH_STORAGE_KEY);
       } else {
+        sessionStorage.setItem(
+          AUTH_STORAGE_KEY,
+          JSON.stringify(authData)
+        );
         localStorage.removeItem(AUTH_STORAGE_KEY);
       }
-    } catch {
-      // Ignore storage errors
+    } catch (error) {
+      console.error('Save login session error:', error);
     }
+
     showToast(`ยินดีต้อนรับ ${userPayload.operatorName}`);
   };
 
    const handleLogout = () => {
     setAuthUser(null);
-    try {
-      localStorage.setItem(
-        AUTH_STORAGE_KEY,
-        JSON.stringify({ loggedOut: true })
-      );
-    } catch {
-      // Ignore storage errors
-    }
+
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    sessionStorage.removeItem(AUTH_STORAGE_KEY);
   };
 
   // โหลดข้อมูลรับสินค้าสะสมจาก PostgreSQL
@@ -817,21 +837,22 @@ export default function App() {
   //   };
   // }, []);
 
-  if (!authUser) {
-    return <LoginPage onLogin={handleLogin} />;
-  }
+  
 
+  
   const pendingPoCount = purchaseOrders.filter((po) =>
     po.items.some((item) => !item.received)
   ).length;
+
+  // โหลดข้อมูลรับสินค้าสะสมจาก PostgreSQL
   useEffect(() => {
+    // ยังไม่ได้ Login ไม่ต้องโหลดข้อมูล
+    if (!authUser) return undefined;
 
     let cancelled = false;
 
     const syncInboundSummary = async () => {
-
       try {
-
         const response = await fetch(
           'http://localhost:4000/api/stock/inbound/summary'
         );
@@ -845,9 +866,7 @@ export default function App() {
         setPurchaseOrders((current) =>
           current.map((po) => ({
             ...po,
-
             items: po.items.map((line) => {
-
               const row = result.data.find(
                 (item) =>
                   item.poNumber === po.poNumber &&
@@ -867,14 +886,8 @@ export default function App() {
             }),
           }))
         );
-
       } catch (error) {
-
-        console.error(
-          'Load inbound summary error:',
-          error
-        );
-
+        console.error('Load inbound summary error:', error);
       }
     };
 
@@ -883,8 +896,13 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+  }, [authUser]);
 
-}, []);
+  // ตรวจสอบ Login หลังจากประกาศ Hooks ทั้งหมดแล้ว
+  if (!authUser) {
+    return <LoginPage onLogin={handleLogin} />;
+  }
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] pb-24 lg:pb-10">
       {/* Top Navigation Bar — 3-Zone Contract */}

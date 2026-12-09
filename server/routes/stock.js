@@ -1038,4 +1038,304 @@ router.get('/ledger/history', async (req, res) => {
   }
 });
 
+
+// ==========================================
+// GET /api/stock/ledger/history
+// บัญชีวัสดุ รวมทุก Bin ตาม SKU
+// ==========================================
+
+router.get('/ledger/history', async (req, res) => {
+  try {
+    const startDate = String(
+      req.query.startDate || ''
+    ).trim();
+
+    const endDate = String(
+      req.query.endDate || ''
+    ).trim();
+
+    const search = String(
+      req.query.search || ''
+    ).trim();
+
+    const validDate = (value) =>
+      !value || /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+    if (
+      !validDate(startDate) ||
+      !validDate(endDate)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'รูปแบบวันที่ไม่ถูกต้อง',
+      });
+    }
+
+    if (
+      startDate &&
+      endDate &&
+      startDate >= endDate
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'ช่วงวันที่ไม่ถูกต้อง',
+      });
+    }
+
+    const result = await pool.query(
+      `
+      WITH current_stock AS (
+        SELECT
+          product_id,
+          SUM(quantity)::numeric AS current_qty
+        FROM stock_balances
+        GROUP BY product_id
+      ),
+
+      net_since_start AS (
+        SELECT
+          sm.product_id,
+          SUM(sm.delta)::numeric AS net_delta
+        FROM stock_movements sm
+        WHERE sm.action <> 'Transfer'
+          AND (
+            $1::date IS NULL
+            OR sm.created_at >= $1::date
+          )
+        GROUP BY sm.product_id
+      ),
+
+      product_base AS (
+        SELECT
+          p.id AS product_id,
+          p.sku,
+          COALESCE(p.name_th, p.name) AS product_name,
+          p.unit,
+          COALESCE(
+            cs.current_qty,
+            0
+          )::numeric AS current_qty,
+
+          (
+            COALESCE(cs.current_qty, 0)
+            -
+            COALESCE(ns.net_delta, 0)
+          )::numeric AS opening_qty
+
+        FROM products p
+
+        LEFT JOIN current_stock cs
+          ON cs.product_id = p.id
+
+        LEFT JOIN net_since_start ns
+          ON ns.product_id = p.id
+
+        WHERE
+          $3 = ''
+          OR p.sku ILIKE '%' || $3 || '%'
+          OR COALESCE(
+            p.name_th,
+            p.name,
+            ''
+          ) ILIKE '%' || $3 || '%'
+      ),
+
+      period_movements AS (
+        SELECT
+          sm.id AS movement_id,
+          sm.product_id,
+          sm.action,
+          sm.delta::numeric AS delta,
+          sm.note,
+          sm.created_at,
+          ir.po_number,
+
+          NULL::text AS operator_email,
+
+          wl.zone,
+          wl.bin
+
+        FROM stock_movements sm
+
+        LEFT JOIN inbound_receipts ir
+          ON ir.movement_id = sm.id
+
+        LEFT JOIN warehouse_locations wl
+          ON wl.id = sm.location_id
+
+        JOIN product_base pb
+          ON pb.product_id = sm.product_id
+
+        WHERE sm.action <> 'Transfer'
+          AND sm.delta <> 0
+
+          AND (
+            $1::date IS NULL
+            OR sm.created_at >= $1::date
+          )
+
+          AND (
+            $2::date IS NULL
+            OR sm.created_at < $2::date
+          )
+      ),
+
+      calculated AS (
+        SELECT
+          pb.product_id,
+          pb.sku,
+          pb.product_name,
+          pb.unit,
+          pb.opening_qty,
+          pb.current_qty,
+
+          pm.movement_id,
+          pm.action,
+          pm.delta,
+          pm.note,
+          pm.created_at,
+          pm.po_number,
+          pm.operator_email,
+          pm.zone,
+          pm.bin,
+
+          (
+            pb.opening_qty
+            +
+            SUM(
+              COALESCE(pm.delta, 0)
+            ) OVER (
+              PARTITION BY pb.product_id
+              ORDER BY
+                pm.created_at,
+                pm.movement_id
+              ROWS BETWEEN
+                UNBOUNDED PRECEDING
+                AND CURRENT ROW
+            )
+          )::numeric AS balance_after
+
+        FROM product_base pb
+
+        LEFT JOIN period_movements pm
+          ON pm.product_id = pb.product_id
+      )
+
+      SELECT
+        product_id AS "productId",
+        sku,
+        product_name AS "productName",
+        unit,
+
+        opening_qty AS "openingQty",
+        current_qty AS "currentQty",
+
+        movement_id AS "movementId",
+        action,
+
+        COALESCE(
+          delta,
+          0
+        )::numeric AS delta,
+
+        CASE
+          WHEN delta > 0 THEN delta
+          ELSE 0
+        END::numeric AS "inboundQty",
+
+        CASE
+          WHEN delta < 0 THEN ABS(delta)
+          ELSE 0
+        END::numeric AS "outboundQty",
+
+        balance_after AS "balanceAfter",
+
+        created_at AS "createdAt",
+
+        COALESCE(
+          po_number,
+          CASE
+            WHEN action = 'Inbound'
+              THEN 'รับสินค้าเข้า'
+            ELSE ''
+          END
+        ) AS counterparty,
+
+        movement_id::text AS "documentNo",
+
+        operator_email AS operator,
+
+        zone,
+        bin,
+        note
+
+      FROM calculated
+
+      WHERE
+        current_qty <> 0
+        OR movement_id IS NOT NULL
+
+      ORDER BY
+        sku,
+        created_at NULLS FIRST,
+        movement_id NULLS FIRST
+      `,
+      [
+        startDate || null,
+        endDate || null,
+        search,
+      ]
+    );
+
+    return res.json({
+      success: true,
+      count: result.rowCount,
+
+      data: result.rows.map((row) => ({
+        ...row,
+
+        productId: Number(row.productId),
+
+        openingQty: Number(
+          row.openingQty || 0
+        ),
+
+        currentQty: Number(
+          row.currentQty || 0
+        ),
+
+        movementId:
+          row.movementId == null
+            ? null
+            : Number(row.movementId),
+
+        delta: Number(row.delta || 0),
+
+        inboundQty: Number(
+          row.inboundQty || 0
+        ),
+
+        outboundQty: Number(
+          row.outboundQty || 0
+        ),
+
+        balanceAfter: Number(
+          row.balanceAfter || 0
+        ),
+      })),
+    });
+
+  } catch (error) {
+    console.error(
+      'Get ledger history error:',
+      error.message
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: 'ไม่สามารถโหลดข้อมูลบัญชีวัสดุได้',
+    });
+  }
+});
+
 export default router;

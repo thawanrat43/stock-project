@@ -1,55 +1,40 @@
+
 import * as XLSX from 'xlsx';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
 const TEMPLATE_URL = '/templates/stock-forms.xlsx';
-const dateText = (value) => {
-  if (!value) return '';
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleDateString('th-TH');
-};
-const cell = (ws, address, value) => {
-  if (value === undefined || value === null) return;
-  const old = ws[address] || { t: typeof value === 'number' ? 'n' : 's' };
-  ws[address] = { ...old, v: value, t: typeof value === 'number' ? 'n' : 's' };
-};
-const setRows = (ws, startRow, rows, columns) => {
-  rows.forEach((row, index) => {
-    columns.forEach((key, col) => {
-      const address = XLSX.utils.encode_cell({ r: startRow - 1 + index, c: col });
-      cell(ws, address, row[key]);
-    });
-  });
-};
-const safeName = (value) => String(value || '').replace(/[\\/:*?"<>|]/g, '-');
-const formatPeriod = ({ period, month, year }) => {
-  if (period === 'all') return 'ข้อมูลทั้งหมด';
-  if (period === 'year') return `ปี${Number(year) + 543}`;
-  return `${month}-${Number(year) + 543}`;
-};
+const LEDGER_TEMPLATE = 'บัญชีวัสดุ (สตก.4-6)';
+const WITHDRAWAL_TEMPLATE = 'ใบเบิกพัสดุ (แบบฟอร์มเปล่า)';
 
+function dateText(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? String(value)
+    : date.toLocaleDateString('th-TH');
+}
+
+function safeName(value) {
+  return String(value || 'รายงาน')
+    .replace(/[\\/:*?"<>|]/g, '-')
+    .slice(0, 31);
+}
 
 function dateRange({ period, month, year }) {
   if (period === 'all') {
-    return {
-      startDate: '',
-      endDate: '',
-    };
+    return { startDate: '', endDate: '' };
   }
 
   if (period === 'year') {
-    const selectedYear = Number(year);
+    const y = Number(year);
 
-    if (
-      !Number.isInteger(selectedYear) ||
-      selectedYear < 2000 ||
-      selectedYear > 2100
-    ) {
-      throw new Error('กรุณาเลือกปีให้ถูกต้อง');
+    if (!Number.isInteger(y) || y < 2000 || y > 2100) {
+      throw new Error('กรุณาเลือกปี ค.ศ. ให้ถูกต้อง');
     }
 
     return {
-      startDate: `${selectedYear}-01-01`,
-      endDate: `${selectedYear + 1}-01-01`,
+      startDate: `${y}-01-01`,
+      endDate: `${y + 1}-01-01`,
     };
   }
 
@@ -71,105 +56,522 @@ function dateRange({ period, month, year }) {
   };
 }
 
+function periodLabel(options) {
+  if (options.period === 'all') return 'ข้อมูลทั้งหมด';
+
+  if (options.period === 'year') {
+    return `ปี${Number(options.year) + 543}`;
+  }
+
+  const [year, month] = options.month.split('-');
+  return `${month}-${Number(year) + 543}`;
+}
 
 async function getJson(path, params) {
-  const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null));
-  const response = await fetch(`${API_BASE}/stock/${path}?${query.toString()}`);
+  const query = new URLSearchParams(
+    Object.entries(params).filter(
+      ([, value]) => value !== '' && value != null
+    )
+  );
+
+  const response = await fetch(
+    `${API_BASE}/stock/${path}?${query.toString()}`
+  );
+
   const result = await response.json();
-  if (!response.ok || !result.success) throw new Error(result.message || 'ไม่สามารถดึงข้อมูลจากฐานข้อมูลได้');
+
+  if (!response.ok || !result.success) {
+    throw new Error(
+      result.message || 'ไม่สามารถดึงข้อมูลจากฐานข้อมูลได้'
+    );
+  }
+
   return result.data || [];
 }
+
 async function loadTemplate() {
   const response = await fetch(TEMPLATE_URL);
-  if (!response.ok) throw new Error('ไม่สามารถโหลดไฟล์แบบฟอร์ม Excel ได้');
-  return XLSX.read(await response.arrayBuffer(), { type: 'array', cellStyles: true });
+
+  if (!response.ok) {
+    throw new Error(
+      'โหลดแบบฟอร์ม Excel ไม่สำเร็จ ตรวจสอบ public/templates/stock-forms.xlsx'
+    );
+  }
+
+  const buffer = await response.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+
+  if (
+    bytes.length < 4 ||
+    bytes[0] !== 0x50 ||
+    bytes[1] !== 0x4b
+  ) {
+    throw new Error(
+      'ไฟล์ต้นแบบที่โหลดมาไม่ใช่ไฟล์ XLSX กรุณาตรวจสอบชื่อและตำแหน่งไฟล์'
+    );
+  }
+
+  return XLSX.read(buffer, {
+    type: 'array',
+    cellStyles: true,
+  });
 }
-function addSheet(wb, name, headers, rows) {
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-  ws['!cols'] = headers.map((h) => ({ wch: Math.max(14, String(h).length + 4) }));
-  if (ws['!ref']) ws['!autofilter'] = { ref: ws['!ref'] };
+
+function setCell(ws, address, value) {
+  if (value === undefined || value === null) return;
+
+  const previous = ws[address] || {};
+
+  ws[address] = {
+    ...previous,
+    t: typeof value === 'number' ? 'n' : 's',
+    v: value,
+  };
+}
+
+function cloneSheet(ws) {
+  return JSON.parse(JSON.stringify(ws));
+}
+
+function freshWorkbook() {
+  return XLSX.utils.book_new();
+}
+
+function saveWorkbook(wb, type, label) {
+  XLSX.writeFile(
+    wb,
+    `รายงาน${type}-${String(label).replace(
+      /[\\/:*?"<>|]/g,
+      '-'
+    )}.xlsx`
+  );
+}
+
+function actionLabel(row) {
+  if (row.action === 'Inbound') return 'รับสินค้าเข้า';
+
+  if (row.action === 'Discrepancy') {
+    return 'ชำรุด/ตัดจำหน่าย';
+  }
+
+  if (
+    row.action === 'Adjustment' &&
+    String(row.note || '').includes('เบิกจ่าย')
+  ) {
+    return 'เบิกสินค้าออก';
+  }
+
+  if (row.action === 'Adjustment') {
+    return Number(row.delta) < 0
+      ? 'ปรับลดสต็อก'
+      : 'ปรับเพิ่มสต็อก';
+  }
+
+  if (row.action === 'Verified') {
+    return 'ตรวจนับปรับยอด';
+  }
+
+  return row.action || '';
+}
+
+function movementRowsForProduct(rows) {
+  return rows
+    .filter((row) => row.movementId != null)
+    .map((row) => ({
+      ...row,
+      delta: Number(row.delta || 0),
+      inboundQty: Math.max(0, Number(row.delta || 0)),
+      outboundQty: Math.max(0, -Number(row.delta || 0)),
+      balanceAfter: Number(
+        row.balanceAfter ?? row.openingQty ?? 0
+      ),
+      balanceBefore:
+        Number(row.balanceAfter ?? row.openingQty ?? 0) -
+        Number(row.delta || 0),
+      actionLabel: actionLabel(row),
+    }));
+}
+
+function makeLedgerSheet(templateWs, productRows, label) {
+  const ws = cloneSheet(templateWs);
+  const first = productRows[0];
+  const opening = Number(first.openingQty || 0);
+
+  setCell(ws, 'A3', 'แผ่นที่ 1');
+  setCell(
+    ws,
+    'C4',
+    `ชื่อหรือชนิดวัสดุ ${first.productName || ''}`
+  );
+  setCell(ws, 'G4', `รหัส ${first.sku || ''}`);
+  setCell(ws, 'A6', 'ที่เก็บ ทุก Bin');
+  setCell(ws, 'G5', `หน่วยนับ ${first.unit || ''}`);
+  setCell(ws, 'C6', `ช่วงเวลา ${label}`);
+
+  const rows = productRows.map((row) => [
+    row.movementId == null
+      ? ''
+      : dateText(row.createdAt),
+    row.movementId == null
+      ? 'ยอดยกมาต้นงวด'
+      : row.counterparty || row.actionLabel,
+    row.movementId == null
+      ? ''
+      : row.documentNo || row.movementId,
+    '',
+    Number(row.inboundQty || 0),
+    Number(row.outboundQty || 0),
+    Number(row.balanceAfter ?? opening),
+    row.note || '',
+  ]);
+
+  XLSX.utils.sheet_add_aoa(ws, rows, {
+    origin: 'A10',
+  });
+
+  ws['!cols'] = [
+    { wch: 16 },
+    { wch: 25 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 30 },
+  ];
+
+  return ws;
+}
+
+function addDataSheet(wb, name, headers, rows) {
+  const ws = XLSX.utils.aoa_to_sheet([
+    headers,
+    ...rows,
+  ]);
+
+  ws['!cols'] = headers.map((header) => ({
+    wch: Math.max(14, String(header).length + 4),
+  }));
+
+  if (ws['!ref']) {
+    ws['!autofilter'] = {
+      ref: ws['!ref'],
+    };
+  }
+
   XLSX.utils.book_append_sheet(wb, ws, name);
 }
-function save(wb, type, periodLabel) {
-  XLSX.writeFile(wb, `รายงาน${type}-${safeName(periodLabel)}.xlsx`);
-}
 
-export async function exportOutboundExcel(type, periodOptions) {
-  const range = dateRange(periodOptions);
-  const periodLabel = formatPeriod(periodOptions);
-  const params = { ...range, search: periodOptions.search || '' };
-  const wb = await loadTemplate();
+export async function exportOutboundExcel(type, options) {
+  const range = dateRange(options);
+  const label = periodLabel(options);
+
+  const params = {
+    ...range,
+    search: options.search || '',
+  };
+
+  const ledgerRows = await getJson(
+    'ledger/history',
+    params
+  );
+
+  if (!ledgerRows.length) {
+    throw new Error(
+      'ไม่พบข้อมูลสินค้าในช่วงเวลาที่เลือก'
+    );
+  }
+
+  const byProduct = new Map();
+
+  for (const row of ledgerRows) {
+    const key = row.productId;
+
+    if (!byProduct.has(key)) {
+      byProduct.set(key, []);
+    }
+
+    byProduct.get(key).push(row);
+  }
+
+  const productMovements = [
+    ...byProduct.values(),
+  ].map((rows) => {
+    const movements = movementRowsForProduct(rows);
+    return { rows, movements };
+  });
+
+  // ==========================================
+  // 1. บัญชีวัสดุ สตก.4-6
+  // ==========================================
 
   if (type === 'ledger') {
-    const ledger = await getJson('ledger/history', params);
-    if (!ledger.length) throw new Error('ไม่พบประวัติบัญชีวัสดุในช่วงเวลาที่เลือก');
-    const grouped = new Map();
-    for (const row of ledger) {
-      if (!grouped.has(row.productId)) grouped.set(row.productId, []);
-      grouped.get(row.productId).push(row);
+    const templateWb = await loadTemplate();
+
+    const templateWs =
+      templateWb.Sheets[LEDGER_TEMPLATE];
+
+    if (!templateWs) {
+      throw new Error(
+        `ไม่พบชีตแบบฟอร์ม ${LEDGER_TEMPLATE}`
+      );
     }
-    // สร้างหนึ่งชีตต่อสินค้า เพื่อให้แบบ สตก.4-6 ระบุชื่อและรหัสสินค้าได้ชัดเจน
-    wb.SheetNames = [];
-    wb.Sheets = {};
-    for (const [productId, entries] of grouped) {
-      const first = entries[0];
-      const ws = XLSX.utils.aoa_to_sheet([
-        ['สตก. 4-6'], ['บัญชีวัสดุ'],
-        [`ส่วนราชการ`, '', '', '', '', '', `หน่วยงาน`],
-        [`ประเภท`, '', `ชื่อหรือชนิดวัสดุ: ${first.productName}`, '', '', '', `รหัส: ${first.sku}`],
-        [`ขนาดหรือลักษณะ`, '', '', '', '', '', `หน่วยนับ: ${first.unit || ''}`],
-        [`ที่เก็บ: ทุก Bin`, '', '', '', '', '', `ยอดยกมา: ${Number(first.openingQty) || 0}`],
-        [],
-        ['วัน เดือน ปี', 'รับจาก/จ่ายให้', 'เลขที่เอกสาร', 'ราคาต่อหน่วย (บาท)', 'รับ', 'จ่าย', 'คงเหลือ', 'หมายเหตุ'],
-      ]);
-      const data = entries.map((x) => [
-        dateText(x.createdAt), x.counterparty || x.actionLabel, x.movementId,
-        '', Number(x.inboundQty) || 0, Number(x.outboundQty) || 0,
-        Number(x.balanceAfter) || 0, x.note || '',
-      ]);
-      XLSX.utils.sheet_add_aoa(ws, data, { origin: 'A9' });
-      ws['!cols'] = [{wch:16},{wch:24},{wch:18},{wch:18},{wch:12},{wch:12},{wch:14},{wch:32}];
-      const sheetName = safeName(`${first.sku}-${first.productName}`).slice(0, 31) || String(productId);
-      XLSX.utils.book_append_sheet(wb, ws, sheetName);
+
+    const output = freshWorkbook();
+
+    for (const { rows, movements } of productMovements) {
+      const first = rows[0];
+      const opening = Number(first.openingQty || 0);
+
+      const ledgerLines = [
+        {
+          ...first,
+          movementId: null,
+          inboundQty: 0,
+          outboundQty: 0,
+          balanceAfter: opening,
+          note: 'ยอดยกมาต้นงวด',
+        },
+        ...movements,
+      ];
+
+      const ws = makeLedgerSheet(
+        templateWs,
+        ledgerLines,
+        label
+      );
+
+      const name =
+        safeName(`${first.sku}-${first.productName}`) ||
+        String(first.productId);
+
+      XLSX.utils.book_append_sheet(
+        output,
+        ws,
+        name
+      );
     }
-    save(wb, 'บัญชีวัสดุ-สตก4-6', periodLabel);
+
+    saveWorkbook(
+      output,
+      'บัญชีวัสดุ-สตก4-6',
+      label
+    );
+
     return;
   }
 
-  const rows = await getJson('outbound/history', params);
-  if (!rows.length) throw new Error('ไม่พบรายการนำออกสินค้าในช่วงเวลาที่เลือก');
-  const normalized = rows.map((x) => ({
-    ...x,
-    quantity: Number(x.quantity) || Math.abs(Number(x.delta) || 0),
-    balanceAfter: Number(x.resultingQty) || 0,
-    balanceBefore: (Number(x.resultingQty) || 0) + Math.abs(Number(x.delta) || 0),
-  }));
-  const allRows = normalized.map((x) => [dateText(x.createdAt), x.sku, x.productName, x.category, x.quantity, x.unit, x.balanceBefore, x.balanceAfter, `${x.zone || ''} ${x.bin || ''}`.trim(), x.operator || '', x.note || '']);
+  // ==========================================
+  // 2. กรองรายการนำสินค้าออก
+  // ==========================================
+
+  const outbound = productMovements.flatMap(
+    ({ movements }) =>
+      movements.filter(
+        (row) =>
+          row.delta < 0 &&
+          row.action !== 'Transfer'
+      )
+  );
+
+  if (!outbound.length) {
+    throw new Error(
+      'ไม่พบรายการนำสินค้าออกในช่วงเวลาที่เลือก'
+    );
+  }
+
+  // ==========================================
+  // 3. สรุปการนำออก
+  // ==========================================
 
   if (type === 'summary') {
-    const categories = ['เบิกสินค้าออก', 'ปรับลดสต็อก', 'ชำรุด/ตัดจำหน่าย'];
-    const summary = categories.map((category) => {
-      const list = normalized.filter((x) => x.category === category);
-      return [category, list.length, list.reduce((sum, x) => sum + x.quantity, 0)];
+    const categories = [
+      'เบิกสินค้าออก',
+      'ปรับลดสต็อก',
+      'ชำรุด/ตัดจำหน่าย',
+    ];
+
+    const rows = categories.map((category) => {
+      const selected = outbound.filter(
+        (row) => row.actionLabel === category
+      );
+
+      return [
+        category,
+        selected.length,
+        selected.reduce(
+          (sum, row) => sum + row.outboundQty,
+          0
+        ),
+      ];
     });
-    addSheet(wb, 'สรุปการนำออก', ['ประเภทการนำออก', 'จำนวนรายการ', 'จำนวนรวม'], summary);
-  } else if (type === 'all') {
-    addSheet(wb, 'รายการนำออกทั้งหมด', ['วัน/เดือน/ปี', 'รหัสสินค้า', 'รายการสินค้า', 'ประเภท', 'จำนวนที่นำออก', 'หน่วย', 'ยอดก่อนนำออก (Bin)', 'ยอดคงเหลือ (Bin)', 'ตำแหน่ง', 'ผู้ดำเนินการ', 'หมายเหตุ'], allRows);
-  } else if (type === 'withdrawal') {
-    const ws = wb.Sheets['ใบเบิกพัสดุ (แบบฟอร์มเปล่า)'];
-    if (!ws) throw new Error('ไม่พบแบบฟอร์มใบเบิกพัสดุในไฟล์ต้นแบบ');
-    cell(ws, 'G2', `เลขที่ ${Date.now().toString().slice(-6)}`);
-    cell(ws, 'G3', `วันที่ ${new Date().toLocaleDateString('th-TH')}`);
-    cell(ws, 'A5', 'ผู้เบิก........................................................................ ตำแหน่ง........................................................................');
-    cell(ws, 'A6', `รายการนำออกช่วง ${periodLabel}`);
-    normalized.slice(0, 15).forEach((x, i) => {
-      const r = 9 + i;
-      [i + 1, `${x.sku} ${x.productName}`, x.quantity, x.unit, x.balanceBefore, x.balanceAfter, `${x.category} · ${x.bin || ''}`].forEach((v, c) => cell(ws, XLSX.utils.encode_cell({r:r-1,c}), v));
-    });
-    wb.SheetNames = ['ใบเบิกพัสดุ (แบบฟอร์มเปล่า)'];
-    wb.Sheets = { 'ใบเบิกพัสดุ (แบบฟอร์มเปล่า)': ws };
-  } else {
-    throw new Error('ไม่รู้จักรูปแบบ Excel ที่เลือก');
+
+    const wb = freshWorkbook();
+
+    addDataSheet(
+      wb,
+      'สรุปการนำออก',
+      ['ประเภท', 'จำนวนรายการ', 'จำนวนรวม'],
+      rows
+    );
+
+    saveWorkbook(
+      wb,
+      'สรุปการนำออก',
+      label
+    );
+
+    return;
   }
-  save(wb, type, periodLabel);
+
+  // ==========================================
+  // 4. รายการนำออกทั้งหมด
+  // ==========================================
+
+  if (type === 'all') {
+    const rows = outbound.map((row) => [
+      dateText(row.createdAt),
+      row.sku,
+      row.productName,
+      row.actionLabel,
+      row.outboundQty,
+      row.unit,
+      row.balanceBefore,
+      row.balanceAfter,
+      [row.zone, row.bin]
+        .filter(Boolean)
+        .join(' '),
+      row.operator || '',
+      row.note || '',
+    ]);
+
+    const wb = freshWorkbook();
+
+    addDataSheet(
+      wb,
+      'รายการนำออกทั้งหมด',
+      [
+        'วัน/เดือน/ปี',
+        'รหัสสินค้า',
+        'รายการสินค้า',
+        'ประเภท',
+        'จำนวนที่นำออก',
+        'หน่วย',
+        'ยอดก่อนนำออก (รวมทุก Bin)',
+        'ยอดคงเหลือ (รวมทุก Bin)',
+        'Bin ที่ทำรายการ',
+        'ผู้ดำเนินการ',
+        'หมายเหตุ',
+      ],
+      rows
+    );
+
+    saveWorkbook(
+      wb,
+      'รายการนำออกทั้งหมด',
+      label
+    );
+
+    return;
+  }
+
+  // ==========================================
+  // 5. ใบเบิกพัสดุ
+  // ==========================================
+
+  if (type === 'withdrawal') {
+    const templateWb = await loadTemplate();
+
+    const templateWs =
+      templateWb.Sheets[WITHDRAWAL_TEMPLATE];
+
+    if (!templateWs) {
+      throw new Error(
+        `ไม่พบชีตแบบฟอร์ม ${WITHDRAWAL_TEMPLATE}`
+      );
+    }
+
+    const output = freshWorkbook();
+
+    const pageSize = 15;
+    const pageCount = Math.ceil(
+      outbound.length / pageSize
+    );
+
+    for (
+      let page = 0;
+      page < pageCount;
+      page += 1
+    ) {
+      const ws = cloneSheet(templateWs);
+
+      const pageRows = outbound.slice(
+        page * pageSize,
+        (page + 1) * pageSize
+      );
+
+      setCell(
+        ws,
+        'G2',
+        `เลขที่ ${page + 1}/${pageCount}`
+      );
+
+      setCell(
+        ws,
+        'G3',
+        `วันที่ ${new Date().toLocaleDateString('th-TH')}`
+      );
+
+      setCell(
+        ws,
+        'A6',
+        `มีความประสงค์ขอเบิกพัสดุ ช่วง ${label}`
+      );
+
+      pageRows.forEach((row, index) => {
+        const excelRow = 9 + index;
+
+        const values = [
+          index + 1,
+          `${row.sku} ${row.productName || ''}`.trim(),
+          row.outboundQty,
+          row.unit || '',
+          row.balanceBefore,
+          row.balanceAfter,
+          `${row.actionLabel}${
+            row.bin ? ` · ${row.bin}` : ''
+          }`,
+        ];
+
+        values.forEach((value, column) => {
+          setCell(
+            ws,
+            XLSX.utils.encode_cell({
+              r: excelRow - 1,
+              c: column,
+            }),
+            value
+          );
+        });
+      });
+
+      XLSX.utils.book_append_sheet(
+        output,
+        ws,
+        safeName(`ใบเบิก-${page + 1}`)
+      );
+    }
+
+    saveWorkbook(
+      output,
+      'ใบเบิกพัสดุ',
+      label
+    );
+
+    return;
+  }
+
+  throw new Error(
+    'ไม่รู้จักรูปแบบ Excel ที่เลือก'
+  );
 }

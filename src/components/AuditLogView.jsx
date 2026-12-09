@@ -16,7 +16,20 @@ const ACTION_FILTERS = [
   { id: 'Transfer', label: 'ย้ายตำแหน่ง' },
   { id: 'Discrepancy', label: 'เสียหาย/ตัดยอด' },
 ];
-
+const THAI_MONTHS = [
+  'มกราคม',
+  'กุมภาพันธ์',
+  'มีนาคม',
+  'เมษายน',
+  'พฤษภาคม',
+  'มิถุนายน',
+  'กรกฎาคม',
+  'สิงหาคม',
+  'กันยายน',
+  'ตุลาคม',
+  'พฤศจิกายน',
+  'ธันวาคม',
+];
 export default function AuditLogView({ logs }) {
   const [actionFilter, setActionFilter] = useState('All');
   const [search, setSearch] = useState('');
@@ -31,10 +44,14 @@ export default function AuditLogView({ logs }) {
     new Date().toISOString().slice(0, 7)
   );
 
-  // ปีปัจจุบัน ค.ศ.
+  
+  // ปีปัจจุบัน ค.ศ. สำหรับส่งไป Backend
   const [exportYear, setExportYear] = useState(
     String(new Date().getFullYear())
   );
+
+  // แปลง ค.ศ. เป็น พ.ศ. สำหรับแสดงผล
+const displayThaiYear = Number(exportYear) + 543;
 
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -110,26 +127,79 @@ export default function AuditLogView({ logs }) {
           </select>
 
           {exportPeriod === 'month' && (
-            <input
-              type="month"
-              value={exportMonth}
-              onChange={(e) => setExportMonth(e.target.value)}
-              className="apex-input min-h-[42px] px-3 text-[12px]"
-              aria-label="เลือกเดือน"
-            />
-          )}
+            <div className="flex items-center gap-2">
+              <select
+                value={Number(exportMonth.split('-')[1])}
+                onChange={(e) => {
+                  const year = exportMonth.split('-')[0];
+                  const month = e.target.value;
 
-          {exportPeriod === 'year' && (
-            <input
-              type="number"
-              min="2000"
-              max="2100"
-              value={exportYear}
-              onChange={(e) => setExportYear(e.target.value)}
-              className="apex-input min-h-[42px] px-3 text-[12px]"
-              aria-label="เลือกปี ค.ศ."
-            />
+                  setExportMonth(
+                    `${year}-${String(month).padStart(2, '0')}`
+                  );
+                }}
+                className="apex-input min-h-[42px] px-3 text-[12px]"
+                aria-label="เลือกเดือน"
+              >
+                {THAI_MONTHS.map((month, index) => (
+                  <option key={index + 1} value={index + 1}>
+                    {month}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                type="number"
+                min="2543"
+                max="2653"
+                value={
+                  exportMonth
+                    ? Number(exportMonth.split('-')[0]) + 543
+                    : ''
+                }
+                onChange={(e) => {
+                  const thaiYear = e.target.value;
+
+                  if (thaiYear === '') {
+                    setExportMonth('');
+                    return;
+                  }
+
+                  const christianYear = Number(thaiYear) - 543;
+
+                  const month = exportMonth
+                    ? exportMonth.split('-')[1]
+                    : '01';
+
+                  setExportMonth(
+                    `${christianYear}-${month}`
+                  );
+                }}
+                className="apex-input min-h-[42px] px-3 text-[12px] w-24"
+                aria-label="เลือกปี พ.ศ."
+              />
+            </div>
           )}
+          {exportPeriod === 'year' && (
+              <input
+                type="number"
+                min="2543"
+                max="2653"
+                value={displayThaiYear}
+                onChange={(e) => {
+                  const thaiYear = e.target.value;
+
+                  if (thaiYear === '') {
+                    setExportYear('');
+                    return;
+                  }
+
+                  setExportYear(String(Number(thaiYear) - 543));
+                }}
+                className="apex-input min-h-[42px] px-3 text-[12px]"
+                aria-label="เลือกปี พ.ศ."
+              />
+           )}
 
           <select
             value={exportType}
