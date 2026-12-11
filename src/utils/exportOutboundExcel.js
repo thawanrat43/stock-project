@@ -1,6 +1,6 @@
 
 import * as XLSX from 'xlsx';
-
+import { apiFetch } from '../utils/api.js';
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
 const TEMPLATE_URL = '/templates/stock-forms.xlsx';
 const LEDGER_TEMPLATE = 'บัญชีวัสดุ (สตก.4-6)';
@@ -67,6 +67,7 @@ function periodLabel(options) {
   return `${month}-${Number(year) + 543}`;
 }
 
+
 async function getJson(path, params) {
   const query = new URLSearchParams(
     Object.entries(params).filter(
@@ -74,8 +75,8 @@ async function getJson(path, params) {
     )
   );
 
-  const response = await fetch(
-    `${API_BASE}/stock/${path}?${query.toString()}`
+  const response = await apiFetch(
+    `/api/stock/${path}?${query.toString()}`
   );
 
   const result = await response.json();
@@ -88,6 +89,7 @@ async function getJson(path, params) {
 
   return result.data || [];
 }
+
 
 async function loadTemplate() {
   const response = await fetch(TEMPLATE_URL);

@@ -2,11 +2,14 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+
 import productsRouter from './routes/products.js';
 import stockRouter from './routes/stock.js';
 import locationsRouter from './routes/locations.js';
-import pool from './config/db.js';
 import authRouter from './routes/auth.js';
+
+import pool from './config/db.js';
+import { authenticateToken } from './middleware/auth.js';
 
 const app = express();
 
@@ -15,13 +18,6 @@ app.use(cors({
 }));
 
 app.use(express.json());
-
-
-// API Routes
-app.use('/api/auth', authRouter);
-app.use('/api/products', productsRouter);
-app.use('/api/stock', stockRouter);
-app.use('/api/locations', locationsRouter);
 
 // ตรวจสอบ Backend
 app.get('/api/health', (req, res) => {
@@ -55,6 +51,14 @@ app.get('/api/health/db', async (req, res) => {
     });
   }
 });
+
+// Login ไม่ต้องใช้ Token
+app.use('/api/auth', authRouter);
+
+// API ต่อไปนี้ต้อง Login ก่อน
+app.use('/api/products', authenticateToken, productsRouter);
+app.use('/api/stock', authenticateToken, stockRouter);
+app.use('/api/locations', authenticateToken, locationsRouter);
 
 const PORT = process.env.PORT || 4000;
 

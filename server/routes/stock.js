@@ -1,5 +1,6 @@
 import express from 'express';
 import pool from '../config/db.js';
+import { requireRole } from '../middleware/auth.js';
 
 const router = express.Router();
 
@@ -14,7 +15,7 @@ const ALLOWED_ACTIONS = [
 // POST /api/stock/adjust
 // ปรับยอดสินค้า
 // ==========================================
-router.post('/adjust', async (req, res) => {
+router.post('/adjust', requireRole('admin'), async (req, res) => {
   const { productId, newQuantity, action, note } = req.body;
 
   const parsedProductId = Number(productId);
@@ -120,12 +121,13 @@ router.post('/adjust', async (req, res) => {
           resulting_qty,
           note
         )
-        VALUES ($1, $2, NULL, $3, $4, $5, $6)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         RETURNING id, created_at
       `,
       [
         parsedProductId,
         balance.location_id,
+        req.user.id,
         action,
         delta,
         parsedQuantity,
@@ -372,11 +374,12 @@ router.post('/transfer', async (req, res) => {
           resulting_qty,
           note
         )
-        VALUES ($1, $2, NULL, 'Transfer', $3, $4, $5)
+        VALUES ($1, $2, $3, 'Transfer', $4, $5, $6)
       `,
       [
         parsedProductId,
         sourceId,
+        req.user.id,
         -transferQty,
         sourceAfter,
         note || `ย้ายสินค้าไปยัง ${destination.zone} · ${destination.bin}`,
@@ -401,6 +404,7 @@ router.post('/transfer', async (req, res) => {
       [
         parsedProductId,
         destinationId,
+        req.user.id,
         transferQty,
         destinationAfter,
         note || `รับย้ายสินค้าจาก Location ID ${sourceId}`,
@@ -695,11 +699,12 @@ router.post('/inbound', async (req, res) => {
           resulting_qty,
           note
         )
-       VALUES ($1, $2, NULL, 'Inbound', $3, $4, $5)
+       VALUES ($1, $2, $3, 'Inbound', $4, $5, $6)
        RETURNING id, created_at`,
       [
         product.id,
         location.id,
+        req.user.id,
         qty,
         resultingQty,
         note,
@@ -949,94 +954,7 @@ router.get('/outbound/history', async (req, res) => {
 });
 
 
-// ==========================================
-// GET /api/stock/ledger/history
-// บัญชีวัสดุรวมทุก Bin ตาม SKU พร้อมยอดยกมาก่อนช่วงเวลา
-// Transfer ไม่แสดงเป็นรับ/จ่าย และไม่กระทบยอดรวม SKU
-// ==========================================
-router.get('/ledger/history', async (req, res) => {
-  try {
-    const startDate = String(req.query.startDate || '').trim();
-    const endDate = String(req.query.endDate || '').trim();
-    const search = String(req.query.search || '').trim();
 
-    const result = await pool.query(`
-      WITH current_totals AS (
-        SELECT product_id, SUM(quantity)::numeric AS current_qty
-        FROM stock_balances
-        GROUP BY product_id
-      ),
-      movement_totals AS (
-        SELECT product_id,
-          COALESCE(SUM(delta) FILTER (WHERE action <> 'Transfer'), 0)::numeric AS movement_total
-        FROM stock_movements
-        GROUP BY product_id
-      ),
-      opening AS (
-        SELECT p.id AS product_id,
-          (COALESCE(ct.current_qty, 0) - COALESCE(mt.movement_total, 0)
-            + COALESCE(SUM(sm.delta) FILTER (
-                WHERE sm.action <> 'Transfer'
-                  AND ($1 = '' OR sm.created_at < $1::date)
-              ), 0))::numeric AS opening_qty
-        FROM products p
-        LEFT JOIN current_totals ct ON ct.product_id = p.id
-        LEFT JOIN movement_totals mt ON mt.product_id = p.id
-        LEFT JOIN stock_movements sm ON sm.product_id = p.id
-        GROUP BY p.id, ct.current_qty, mt.movement_total
-      ),
-      ranged AS (
-        SELECT sm.id, sm.product_id, sm.action, sm.delta, sm.note,
-          sm.created_at, p.sku, COALESCE(p.name_th, p.name) AS product_name,
-          p.unit, sm.user_id,
-          SUM(CASE WHEN sm.action <> 'Transfer' THEN sm.delta ELSE 0 END)
-            OVER (PARTITION BY sm.product_id ORDER BY sm.created_at, sm.id
-              ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_delta
-        FROM stock_movements sm
-        JOIN products p ON p.id = sm.product_id
-        WHERE ($1 = '' OR sm.created_at >= $1::date)
-          AND ($2 = '' OR sm.created_at < $2::date)
-          AND sm.action <> 'Transfer'
-      )
-      SELECT r.id AS "movementId", r.product_id AS "productId", r.sku,
-        r.product_name AS "productName", r.unit, r.action, r.delta,
-        CASE WHEN r.delta > 0 THEN r.delta ELSE 0 END::numeric AS "inboundQty",
-        CASE WHEN r.delta < 0 THEN ABS(r.delta) ELSE 0 END::numeric AS "outboundQty",
-        (o.opening_qty + r.running_delta)::numeric AS "balanceAfter",
-        o.opening_qty::numeric AS "openingQty", r.note,
-        r.created_at AS "createdAt",
-        CASE WHEN r.action = 'Inbound' THEN 'รับสินค้าเข้า'
-          WHEN r.action = 'Discrepancy' THEN 'ชำรุด/ตัดจำหน่าย'
-          WHEN r.action = 'Outbound' THEN 'เบิกสินค้าออก'
-          ELSE 'ปรับยอด' END AS "actionLabel"
-      FROM ranged r
-      JOIN opening o ON o.product_id = r.product_id
-      WHERE ($3 = '' OR r.sku ILIKE '%' || $3 || '%'
-        OR r.product_name ILIKE '%' || $3 || '%'
-        OR COALESCE(r.note, '') ILIKE '%' || $3 || '%')
-      ORDER BY r.sku, r.created_at, r.id
-      LIMIT 20000
-    `, [startDate, endDate, search]);
-
-    return res.json({
-      success: true,
-      count: result.rowCount,
-      data: result.rows.map((row) => ({
-        ...row,
-        movementId: Number(row.movementId),
-        productId: Number(row.productId),
-        delta: Number(row.delta),
-        inboundQty: Number(row.inboundQty),
-        outboundQty: Number(row.outboundQty),
-        balanceAfter: Number(row.balanceAfter),
-        openingQty: Number(row.openingQty),
-      })),
-    });
-  } catch (error) {
-    console.error('Get ledger history error:', error.message);
-    return res.status(500).json({ success: false, message: 'ไม่สามารถโหลดบัญชีวัสดุได้' });
-  }
-});
 
 
 // ==========================================
@@ -1150,7 +1068,12 @@ router.get('/ledger/history', async (req, res) => {
           sm.created_at,
           ir.po_number,
 
-          NULL::text AS operator_email,
+          COALESCE(
+            NULLIF(u.full_name, ''),
+            NULLIF(u.username, ''),
+            NULLIF(ir.operator, ''),
+            ''
+          ) AS operator_name,
 
           wl.zone,
           wl.bin
@@ -1159,6 +1082,9 @@ router.get('/ledger/history', async (req, res) => {
 
         LEFT JOIN inbound_receipts ir
           ON ir.movement_id = sm.id
+
+        LEFT JOIN users u
+          ON u.id = sm.user_id
 
         LEFT JOIN warehouse_locations wl
           ON wl.id = sm.location_id
@@ -1195,7 +1121,7 @@ router.get('/ledger/history', async (req, res) => {
           pm.note,
           pm.created_at,
           pm.po_number,
-          pm.operator_email,
+          pm.operator_name,
           pm.zone,
           pm.bin,
 
@@ -1263,7 +1189,7 @@ router.get('/ledger/history', async (req, res) => {
 
         movement_id::text AS "documentNo",
 
-        operator_email AS operator,
+        operator_name AS operator,
 
         zone,
         bin,

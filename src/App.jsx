@@ -29,6 +29,8 @@ import {
 import { INITIAL_USERS } from './data/initialUsers.js';
 import { formatNumber, getStockStatus } from './utils/stockHelpers.js';
 import InboundHistoryView from './components/InboundHistoryView.jsx';
+import { apiFetch } from './utils/api.js';
+
 const STORAGE_KEY = 'apex-stock-engine-th-v1';
 const AUTH_STORAGE_KEY = 'apex-stock-auth-th-v1';
 
@@ -129,89 +131,62 @@ export default function App() {
     const timer = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(timer);
   }, [toast]);
+  // โหลดข้อมูลสินค้าและตำแหน่งจัดเก็บจาก PostgreSQL หลัง Login
   useEffect(() => {
-    const loadDatabaseData = async () => {
-      try {
-        const [productsResponse, locationsResponse] = await Promise.all([
-          fetch('http://localhost:4000/api/products'),
-          fetch('http://localhost:4000/api/locations'),
-        ]);
+    if (!authUser) {
+      setProductsLoading(false);
+      setSkus([]);
+      setLocations([]);
+      return undefined;
+    }
 
-        const productsResult = await productsResponse.json();
-        const locationsResult = await locationsResponse.json();
-
-        if (!productsResponse.ok || !productsResult.success) {
-          throw new Error('ไม่สามารถโหลดข้อมูลสินค้าจากฐานข้อมูลได้');
-        }
-
-        if (!locationsResponse.ok || !locationsResult.success) {
-          throw new Error('ไม่สามารถโหลดตำแหน่งจัดเก็บได้');
-        }
-
-        setSkus(productsResult.data);
-        setLocations(locationsResult.data);
-
-        if (productsResult.data.length > 0) {
-          setSelectedSkuId(productsResult.data[0].id);
-        }
-      } catch (error) {
-        console.error('Load database data error:', error);
-        showToast(error.message, 'warning');
-      }
-    };
-
-    loadDatabaseData();
-  }, []);
-  // โหลดข้อมูลสินค้าจาก PostgreSQL ผ่าน Backend API
-  useEffect(() => {
     let cancelled = false;
 
-    const loadProducts = async () => {
+    const loadDatabaseData = async () => {
       try {
         setProductsLoading(true);
         setProductsError('');
 
-        const response = await fetch(
-          'http://localhost:4000/api/products'
-        );
+        const [productsResponse, locationsResponse] = await Promise.all([
+          apiFetch('/api/products'),
+          apiFetch('/api/locations'),
+        ]);
 
-        const responseText = await response.text();
+        const [productsResult, locationsResult] = await Promise.all([
+          productsResponse.json(),
+          locationsResponse.json(),
+        ]);
 
-        console.log('API Status:', response.status);
-        console.log('API Response:', responseText);
-
-        let result;
-
-        try {
-          result = JSON.parse(responseText);
-        } catch {
+        if (!productsResponse.ok || !productsResult.success) {
           throw new Error(
-            `API ไม่ได้ส่ง JSON กลับมา (HTTP ${response.status}) กรุณาตรวจสอบ URL และ Backend`
+            productsResult.message || 'ไม่สามารถโหลดข้อมูลสินค้าจากฐานข้อมูลได้'
           );
-}
+        }
 
-        if (!response.ok || !result.success) {
+        if (!locationsResponse.ok || !locationsResult.success) {
           throw new Error(
-            result.message || 'ไม่สามารถโหลดข้อมูลสินค้าได้'
+            locationsResult.message || 'ไม่สามารถโหลดตำแหน่งจัดเก็บได้'
           );
         }
 
         if (!cancelled) {
-          setSkus(result.data);
+          setSkus(productsResult.data);
+          setLocations(locationsResult.data);
 
           setSelectedSkuId((currentId) => {
             if (
               currentId &&
-              result.data.some((item) => item.id === currentId)
+              productsResult.data.some((item) => item.id === currentId)
             ) {
               return currentId;
             }
 
-            return result.data[0]?.id || null;
+            return productsResult.data[0]?.id || null;
           });
         }
       } catch (error) {
         if (!cancelled) {
+          console.error('Load database data error:', error);
           setProductsError(error.message);
         }
       } finally {
@@ -221,12 +196,13 @@ export default function App() {
       }
     };
 
-    loadProducts();
+    loadDatabaseData();
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authUser]);
+
   const showToast = (message, tone = 'success') => {
     setToast({ id: Date.now(), message, tone });
   };
@@ -315,8 +291,7 @@ export default function App() {
     }
 
     try {
-      const response = await fetch(
-        'http://localhost:4000/api/stock/adjust',
+      const response = await apiFetch('/api/stock/adjust',
         {
           method: 'POST',
           headers: {
@@ -340,9 +315,7 @@ export default function App() {
       }
 
       // โหลดข้อมูลสินค้าล่าสุดจาก PostgreSQL
-      const productsResponse = await fetch(
-        'http://localhost:4000/api/products'
-      );
+      const productsResponse = await apiFetch('/api/products');
 
       const productsResult = await productsResponse.json();
 
@@ -465,8 +438,7 @@ export default function App() {
     }
 
     try {
-      const response = await fetch(
-        'http://localhost:4000/api/stock/transfer',
+      const response = await apiFetch('/api/stock/transfer',
         {
           method: 'POST',
           headers: {
@@ -489,9 +461,7 @@ export default function App() {
         throw new Error(result.message || 'ย้ายสินค้าไม่สำเร็จ');
       }
 
-      const productsResponse = await fetch(
-        'http://localhost:4000/api/products'
-      );
+      const productsResponse = await apiFetch('/api/products');
 
       const productsResult = await productsResponse.json();
 
@@ -558,8 +528,8 @@ export default function App() {
 
     try {
 
-      const response = await fetch(
-        'http://localhost:4000/api/stock/inbound',
+      const response = await apiFetch(
+        '/api/stock/inbound',
         {
           method: 'POST',
           headers: {
@@ -588,9 +558,7 @@ export default function App() {
       }
 
       // โหลดข้อมูลสินค้าใหม่จาก PostgreSQL
-      const productsResponse = await fetch(
-        'http://localhost:4000/api/products'
-      );
+      const productsResponse = await apiFetch('/api/products');
 
       const productsResult = await productsResponse.json();
 
@@ -853,9 +821,7 @@ export default function App() {
 
     const syncInboundSummary = async () => {
       try {
-        const response = await fetch(
-          'http://localhost:4000/api/stock/inbound/summary'
-        );
+        const response = await apiFetch('/api/stock/inbound/summary');
 
         const result = await response.json();
 
