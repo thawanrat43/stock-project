@@ -398,7 +398,7 @@ router.post('/transfer', async (req, res) => {
           resulting_qty,
           note
         )
-        VALUES ($1, $2, NULL, 'Transfer', $3, $4, $5)
+        VALUES ($1, $2, $3, 'Transfer', $4, $5, $6)
         RETURNING id, created_at
       `,
       [
