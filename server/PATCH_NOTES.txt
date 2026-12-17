@@ -1,0 +1,18 @@
+MEAMS Backend - patched package
+
+Changes:
+- Renamed server/utills to server/utils so the existing import in routes/stock.js resolves.
+- Preserved the existing code and database configuration.
+- The current code includes Staff-only stock mutations and Zone assignment checks for adjustment, transfer, and inbound.
+- Product, location, and stock-history reads include Staff Zone filtering.
+
+Before running:
+1. Back up your current server folder.
+2. Replace it with this server folder (or copy the changed folder name carefully).
+3. Keep your existing private .env file outside this ZIP.
+4. Run node --check on server/routes/stock.js and start the backend.
+5. Test using an Admin, Manager, and Staff account, including a Staff account assigned to two Zones.
+
+Important:
+- This package does not yet add user creation/approval/Zone-assignment management endpoints.
+- No live PostgreSQL integration test was run here.
