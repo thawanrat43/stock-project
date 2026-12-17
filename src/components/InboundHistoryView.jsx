@@ -12,10 +12,7 @@ import {
 
 import * as XLSX from 'xlsx';
 import { formatNumber } from '../utils/stockHelpers.js';
-
-const API_URL = 'http://localhost:4000/api/stock/inbound/history';
-const OUTBOUND_API_URL =
-  'http://localhost:4000/api/stock/outbound/history';
+import { apiFetch } from '../utils/api.js';
 
 function formatDate(value) {
   if (!value) return '-';
@@ -48,8 +45,8 @@ export default function InboundHistoryView() {
         params.set('search', keyword.trim());
       }
 
-      const response = await fetch(
-        `${API_URL}?${params.toString()}`
+      const response = await apiFetch(
+        `/api/stock/inbound/history?${params.toString()}`
       );
 
       const result = await response.json();
@@ -112,8 +109,8 @@ export default function InboundHistoryView() {
         params.set('search', search.trim());
       }
 
-      const response = await fetch(
-        `${OUTBOUND_API_URL}?${params.toString()}`
+      const response = await apiFetch(
+        `/api/stock/outbound/history?${params.toString()}`
       );
 
       const result = await response.json();

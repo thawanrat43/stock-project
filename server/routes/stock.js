@@ -1,6 +1,7 @@
 import express from 'express';
 import pool from '../config/db.js';
 import { requireRole } from '../middleware/auth.js';
+import { requireAssignedLocation } from '../utils/zoneAccess.js';
 
 const router = express.Router();
 
@@ -15,7 +16,7 @@ const ALLOWED_ACTIONS = [
 // POST /api/stock/adjust
 // ปรับยอดสินค้า
 // ==========================================
-router.post('/adjust', requireRole('admin'), async (req, res) => {
+router.post('/adjust', requireRole('staff'), async (req, res) => {
   const { productId, newQuantity, action, note } = req.body;
 
   const parsedProductId = Number(productId);
@@ -92,6 +93,9 @@ router.post('/adjust', requireRole('admin'), async (req, res) => {
     }
 
     const balance = balanceResult.rows[0];
+
+    // Staff ปรับยอดได้เฉพาะ Zone ที่ได้รับมอบหมาย
+    await requireAssignedLocation(client, req.user, balance.location_id);
 
     const currentQuantity = Number(balance.quantity);
     const delta = parsedQuantity - currentQuantity;
@@ -181,7 +185,7 @@ router.post('/adjust', requireRole('admin'), async (req, res) => {
 // ย้ายสินค้าจาก Bin ต้นทางไปยัง Bin ปลายทาง
 // รองรับการย้ายบางส่วนหรือทั้งหมด
 // ==========================================
-router.post('/transfer', async (req, res) => {
+router.post('/transfer', requireRole('staff'), async (req, res) => {
   const {
     productId,
     sourceLocationId,
@@ -306,6 +310,10 @@ router.post('/transfer', async (req, res) => {
         { statusCode: 404 }
       );
     }
+
+    // ต้องได้รับมอบหมายทั้ง Zone ต้นทางและ Zone ปลายทาง
+    await requireAssignedLocation(client, req.user, sourceId);
+    await requireAssignedLocation(client, req.user, destinationId);
 
     const sourceBefore = Number(sourceBalance.quantity);
 
@@ -474,13 +482,24 @@ router.get('/inbound/summary', async (req, res) => {
       FROM inbound_receipts ir
       JOIN products p
         ON p.id = ir.product_id
+      JOIN warehouse_locations wl ON wl.id = ir.location_id
+      WHERE (
+        $1::boolean = false
+        OR EXISTS (
+          SELECT 1 FROM user_zones uz
+          WHERE uz.user_id = $2 AND uz.zone_id = wl.zone_id
+        )
+      )
       GROUP BY
         ir.po_number,
         p.sku
       ORDER BY
         ir.po_number,
         p.sku
-    `);
+    `, [
+      String(req.user?.role || '').toLowerCase() === 'staff',
+      req.user.id,
+    ]);
 
     return res.json({
       success: true,
@@ -510,7 +529,7 @@ router.get('/inbound/summary', async (req, res) => {
 // ==========================================
 
 
-router.post('/inbound', async (req, res) => {
+router.post('/inbound', requireRole('staff'), async (req, res) => {
   const {
     requestId,
     poId,
@@ -624,6 +643,9 @@ router.post('/inbound', async (req, res) => {
     }
 
     const location = locationResult.rows[0];
+
+    // Staff รับสินค้าเข้าได้เฉพาะ Zone ที่ได้รับมอบหมาย
+    await requireAssignedLocation(client, req.user, location.id);
 
     // ตรวจสอบยอดรับสะสมด้วย PO Number และ Product ID
     // ไม่ใช้ po_id เป็นเงื่อนไขหลักอีกต่อไป
@@ -823,16 +845,24 @@ router.get('/inbound/history', async (req, res) => {
           ON p.id = ir.product_id
         JOIN warehouse_locations wl
           ON wl.id = ir.location_id
-        WHERE
+        WHERE (
           $1 = ''
           OR ir.po_number ILIKE '%' || $1 || '%'
           OR p.sku ILIKE '%' || $1 || '%'
           OR COALESCE(p.name_th, p.name, '') ILIKE '%' || $1 || '%'
           OR wl.bin ILIKE '%' || $1 || '%'
+        )
+        AND (
+          $2::boolean = false
+          OR EXISTS (
+            SELECT 1 FROM user_zones uz
+            WHERE uz.user_id = $3 AND uz.zone_id = wl.zone_id
+          )
+        )
         ORDER BY ir.received_at DESC, ir.id DESC
         LIMIT 500
       `,
-      [search]
+      [search, String(req.user?.role || '').toLowerCase() === 'staff', req.user.id]
     );
 
     return res.json({
@@ -920,10 +950,17 @@ router.get('/outbound/history', async (req, res) => {
             OR wl.bin ILIKE '%' || $1 || '%'
             OR COALESCE(sm.note, '') ILIKE '%' || $1 || '%'
           )
+          AND (
+            $4::boolean = false
+            OR EXISTS (
+              SELECT 1 FROM user_zones uz
+              WHERE uz.user_id = $5 AND uz.zone_id = wl.zone_id
+            )
+          )
         ORDER BY sm.created_at DESC, sm.id DESC
         LIMIT 5000
       `,
-      [search, startDate, endDate]
+      [search, startDate, endDate, String(req.user?.role || '').toLowerCase() === 'staff', req.user.id]
     );
 
     return res.json({
@@ -1006,8 +1043,16 @@ router.get('/ledger/history', async (req, res) => {
         SELECT
           product_id,
           SUM(quantity)::numeric AS current_qty
-        FROM stock_balances
-        GROUP BY product_id
+        FROM stock_balances sb
+        JOIN warehouse_locations wl ON wl.id = sb.location_id
+        WHERE (
+          $4::boolean = false
+          OR EXISTS (
+            SELECT 1 FROM user_zones uz
+            WHERE uz.user_id = $5 AND uz.zone_id = wl.zone_id
+          )
+        )
+        GROUP BY sb.product_id
       ),
 
       net_since_start AS (
@@ -1015,10 +1060,18 @@ router.get('/ledger/history', async (req, res) => {
           sm.product_id,
           SUM(sm.delta)::numeric AS net_delta
         FROM stock_movements sm
+        JOIN warehouse_locations wl ON wl.id = sm.location_id
         WHERE sm.action <> 'Transfer'
           AND (
             $1::date IS NULL
             OR sm.created_at >= $1::date
+          )
+          AND (
+            $4::boolean = false
+            OR EXISTS (
+              SELECT 1 FROM user_zones uz
+              WHERE uz.user_id = $5 AND uz.zone_id = wl.zone_id
+            )
           )
         GROUP BY sm.product_id
       ),
@@ -1048,7 +1101,7 @@ router.get('/ledger/history', async (req, res) => {
         LEFT JOIN net_since_start ns
           ON ns.product_id = p.id
 
-        WHERE
+        WHERE (
           $3 = ''
           OR p.sku ILIKE '%' || $3 || '%'
           OR COALESCE(
@@ -1056,6 +1109,18 @@ router.get('/ledger/history', async (req, res) => {
             p.name,
             ''
           ) ILIKE '%' || $3 || '%'
+        )
+        AND (
+          $4::boolean = false
+          OR EXISTS (
+            SELECT 1
+            FROM stock_balances sbx
+            JOIN warehouse_locations wlx ON wlx.id = sbx.location_id
+            JOIN user_zones uz ON uz.zone_id = wlx.zone_id
+            WHERE sbx.product_id = p.id
+              AND uz.user_id = $5
+          )
+        )
       ),
 
       period_movements AS (
@@ -1103,6 +1168,13 @@ router.get('/ledger/history', async (req, res) => {
           AND (
             $2::date IS NULL
             OR sm.created_at < $2::date
+          )
+          AND (
+            $4::boolean = false
+            OR EXISTS (
+              SELECT 1 FROM user_zones uz
+              WHERE uz.user_id = $5 AND uz.zone_id = wl.zone_id
+            )
           )
       ),
 
@@ -1210,6 +1282,8 @@ router.get('/ledger/history', async (req, res) => {
         startDate || null,
         endDate || null,
         search,
+        String(req.user?.role || '').toLowerCase() === 'staff',
+        req.user.id,
       ]
     );
 
